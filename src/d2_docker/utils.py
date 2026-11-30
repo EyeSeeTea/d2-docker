@@ -398,12 +398,18 @@ def get_db_volume_pg_major(image_name):
     volume = get_project_name(image_name) + "_pgdata"
     if run(["docker", "volume", "inspect", volume], capture_output=True, raise_on_error=False).returncode != 0:
         return None
-    # The data image is alpine-based and already local
+    return get_pg_major(image_name, volume)
+
+
+def get_pg_major(image_name, volume_or_dir):
+    """Return the PostgreSQL major of a DB volume or directory (its PG_VERSION file), None if it has no DB yet."""
+    # The DB files are only readable by the postgres user: read them from a container of the data image (alpine-based)
     result = run(
-        ["docker", "run", "--rm", "-v", volume + ":/pgdata:ro", "--entrypoint", "cat", image_name, "/pgdata/PG_VERSION"],
+        ["docker", "run", "--rm", "-v", volume_or_dir + ":/pgdata:ro", "--entrypoint", "sh", image_name,
+         "-c", "if [ -f /pgdata/PG_VERSION ]; then cat /pgdata/PG_VERSION; fi"],
         capture_output=True,
     )
-    return result.stdout.decode("utf-8").strip()
+    return result.stdout.decode("utf-8").strip() or None
 
 
 def get_port_mapping(port, container_port):

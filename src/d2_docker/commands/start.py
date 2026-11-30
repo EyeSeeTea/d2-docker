@@ -113,6 +113,23 @@ def check_db_volume_pg_major(image_name, postgis_version):
         raise utils.D2DockerError(msg)
 
 
+def check_db_dir_pg_major(image_name, db_dir, postgis_version, keep_containers):
+    """Fail if the --external-db-volume directory has a DB of another PostgreSQL major (the DB would not start)."""
+    dir_pg_major = utils.get_pg_major(image_name, db_dir)
+    pg_major = postgis_version.split("-")[0]  # Ex: "16-3.6-alpine" -> "16"
+    if dir_pg_major and dir_pg_major != pg_major:
+        same_major_postgis_version = postgis_version.replace(pg_major, dir_pg_major, 1)
+        msg = (
+            "The DB directory {dir} is PostgreSQL {dir_major}, but the postgis image {postgis} is PostgreSQL {major}.\n"
+            "  Keep PostgreSQL {dir_major}: d2-docker start {k}--postgis-version={same_major_postgis}"
+            " --external-db-volume={dir} {image}\n"
+            "  Move to PostgreSQL {major}: start with a new empty --external-db-volume directory,"
+            ' see README "Change the PostgreSQL major of an instance"'
+        ).format(dir=db_dir, dir_major=dir_pg_major, postgis=postgis_version, major=pg_major,
+                 k="-k " if keep_containers else "", same_major_postgis=same_major_postgis_version, image=image_name)
+        raise utils.D2DockerError(msg)
+
+
 def import_from_file(images_path):
     dhis2_data_image_re = "/{}:".format(utils.DHIS2_DATA_IMAGE)
     result = utils.load_images_file(images_path)
@@ -140,8 +157,12 @@ def start(args):
     core_image = args.core_image
     override_containers = not args.keep_containers
 
-    if args.keep_containers and not args.external_db_url:
-        check_db_volume_pg_major(image_name, args.postgis_version or utils.get_default_postgis_version())
+    postgis_version = args.postgis_version or utils.get_default_postgis_version()
+    if args.external_db_volume:
+        # The directory keeps its DB also on a start without -k
+        check_db_dir_pg_major(image_name, args.external_db_volume, postgis_version, args.keep_containers)
+    elif args.keep_containers and not args.external_db_url:
+        check_db_volume_pg_major(image_name, postgis_version)
 
     if args.pull:
         utils.run_docker_compose(["pull"], image_name, core_image=core_image,

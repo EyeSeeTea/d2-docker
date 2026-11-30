@@ -110,7 +110,7 @@ Some notes:
 - Use option `--java-opts="JAVA_OPTS"` to override the default JAVA_OPTS for the Tomcat process. That's tipically used to set the maximum/initial Heap Memory size (for example: `--java-opts="-Xmx3500m -Xms2500m"`)
 - Use option `--postgis-version=14-3.6-alpine` to specify the PostGIS version to use. By default, the tag of `src/d2_docker/images/dhis2-db/Dockerfile` is used (`16-3.6-alpine`). A DB volume can only be opened by its own PostgreSQL major: an existing instance with another major needs this option with `-k`, see [Change the PostgreSQL major of an instance](#change-the-postgresql-major-of-an-instance). On start, the PostGIS extensions of an existing DB are upgraded to the PostGIS version of the image when needed; this cannot be undone, so the instance cannot go back to an older PostGIS image afterwards.
 - Use option `--debug-port=PORT` to specify the debug port of the Tomcat process. It is published on `127.0.0.1` only, use `--debug-port=0.0.0.0:PORT` for all interfaces (the debug agent has no authentication).
-- Use option `--external-db-volume=VOLUME_ABSOLUTE_PATH` to create or use a persistent volume for the database located at `VOLUME_ABSOLUTE_PATH`.
+- Use option `--external-db-volume=VOLUME_ABSOLUTE_PATH` to create or use a persistent volume for the database located at `VOLUME_ABSOLUTE_PATH`. The directory keeps its DB also on a start without `-k`, so its PostgreSQL major must be the one of the postgis image (`start` fails otherwise). An empty directory gets a new DB.
 - Use option `--external-db-url=POSTGRES_URL` to connect to an external PostgreSQL database instead of using the DB container. The URL should be in the format `postgresql://USER:PASSWORD@HOST:PORT/DBNAME`. Note that you have to configure the DB to accept connections from the docker internal network.
 - The previous `--external-db-volume` and `--external-db-url` options are mutually exclusive.
 - Use option `--load-dump-from-data` with `--external-db-url` to import the SQL dump to the external database. Equivalent to running without `-k`/`--keep-containers`. The receiving DB should have the appropriate config (DB owner, user permissions, postgis extension).
@@ -329,6 +329,17 @@ $ d2-docker start eyeseetea/dhis2-data:2.41-sierra
 `commit` saves the DB and files of the running instance into the image, and `start` without `-k` removes the old volumes and loads that dump. Check that `commit` finished without errors before starting without `-k`, or keep a copy first (`d2-docker copy IMAGE IMAGE-backup`). Analytics tables are not included in the dump: regenerate them after the start.
 
 If the instance is stopped, start it first with its current major: `d2-docker start -k --postgis-version=14-3.6-alpine IMAGE`. To keep an instance on PostgreSQL 14, always start it with that option.
+
+With `--external-db-volume`, the DB files are in that directory and `start` without `-k` does not remove them, so the steps above would open the PostgreSQL 14 files again (and `start` fails). Start on a new empty directory instead, so that the dump is loaded into a new PostgreSQL 16 DB:
+
+```console
+$ d2-docker commit eyeseetea/dhis2-data:2.41-sierra
+$ d2-docker stop eyeseetea/dhis2-data:2.41-sierra
+$ mkdir /srv/pgdata-2.41-sierra-pg16
+$ d2-docker start --external-db-volume=/srv/pgdata-2.41-sierra-pg16 eyeseetea/dhis2-data:2.41-sierra
+```
+
+Keep the old directory until the new instance is checked: it still holds the PostgreSQL 14 DB.
 
 ## Clean-up
 

@@ -147,6 +147,8 @@ $ d2-docker start --nginx-conf=nginx.conf ...
 
 The file is mounted (read-only) in the gateway container, so you can edit it in the host and reload nginx with `docker exec <gateway-container> nginx -s reload`. Keep the upstream pointing to `core:8080`.
 
+Note that the container only sees the changes when the file is written in place. Editors and tools that replace the file (vim by default, `sed -i`) leave the container with the old content and the reload does nothing: run `docker restart <gateway-container>` instead, which mounts the file again.
+
 #### Custom Postgres settings
 
 Copy the default [postgresql.conf](https://github.com/EyeSeeTea/d2-docker/blob/master/src/d2_docker/config/postgresql.conf) and use it as a template to create your own configuration. Then pass it to the `start` command:

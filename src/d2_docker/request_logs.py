@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from d2_docker import utils
 
-NUMERIC_KEYS = ["maxAgeDays", "maxBodyBytes"]
+NUMERIC_KEYS = ["maxAgeDays", "maxBodyBytes", "maxTotalMegabytes"]
 KEYS = {*NUMERIC_KEYS, "rules", "comment"}  # top-level keys of the rules file
 FIELDS = {"method", "url", "status"}
 OPERATORS = {"equal", "notEqual", "match", "notMatch"}

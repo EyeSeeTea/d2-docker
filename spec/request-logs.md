@@ -18,6 +18,7 @@ $ d2-docker start eyeseetea/dhis2-data:2.42-sierra-leone \
 {
     "maxAgeDays": 7,
     "maxBodyBytes": 1048576,
+    "maxTotalMegabytes": 1024,
     "rules": [
         {
             "comment": "API errors",
@@ -67,6 +68,8 @@ $ d2-docker start eyeseetea/dhis2-data:2.42-sierra-leone \
   plus `request body base64` in the entry `comment`. A raw non-UTF-8 string would make the whole
   file invalid JSON.
 - Files older than `maxAgeDays` are deleted (default 7).
+- Total size: over `maxTotalMegabytes` (default 1024), the oldest files are deleted down to 90% of
+  it.
 
 Secrets are redacted (`<redacted>`) before writing:
 
@@ -142,7 +145,10 @@ $ d2-docker request-logs --method POST --url metadata --merge imports.har
   change `ngx.req.get_method()` to GET.
 - Skip buffering the response body when no rule can match from method/url alone (status is only
   known later).
-- Run log rotation from a periodic `ngx.timer.every`, not on every logged request.
+- Run log rotation from a periodic `ngx.timer.every` (hourly), not on every logged request. Also
+  run it when the bytes written since the last rotation exceed 10% of `maxTotalMegabytes` (counter
+  in the `request_logs` shared dict), so a burst of requests cannot fill the disk between periodic
+  runs. A lock in the same dict keeps one rotation at a time across workers.
 - `d2-docker start` and the gateway must accept the same rules files: cjson decodes `1` and `1.0` to
   the same number, so both accept integers written as floats; both reject an explicit `null`.
 - README: document the options, the rules format and an example.
@@ -174,4 +180,5 @@ The lookup uses cosockets, which are not available in `log_by_lua`: run lookup +
 - Workers can write into the mounted logs directory.
 - Secrets redacted: login, Basic auth, user creation with password, personal access token creation.
 - Binary request body (metadata zip import): the HAR file is valid JSON, body base64-encoded.
+- Over `maxTotalMegabytes`, the oldest files are deleted.
 - Username resolved for session, Basic auth and API token requests.

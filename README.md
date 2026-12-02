@@ -152,6 +152,7 @@ Example `rules.json`:
 {
     "maxAgeDays": 7,
     "maxBodyBytes": 1048576,
+    "maxTotalMegabytes": 1024,
     "rules": [
         {
             "comment": "API errors",
@@ -171,7 +172,7 @@ Example `rules.json`:
 - Fields: `method`, `url` (path + query string, including the deploy path, if any) and `status`.
 - A field value is a string (exact match) or an object with one operator: `equal`, `notEqual`, `match` (PCRE regex) or `notMatch`. For `status`, integers are also accepted (`"status": 404`).
 - `comment` keys are ignored.
-- `maxAgeDays` (default 7): older files are deleted. `maxBodyBytes` (default 1 MiB): longer bodies are truncated.
+- `maxAgeDays` (default 7): older files are deleted. `maxBodyBytes` (default 1 MiB): longer bodies are truncated. `maxTotalMegabytes` (default 1024): when the files take more, the oldest are deleted.
 - Binary bodies (zip files, images, ...) are stored base64-encoded. For request bodies, the entry has a custom `_encoding: "base64"` field in `postData` and its `comment` says `request body base64`.
 - Secrets are redacted: `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie` and `X-API-Key` headers; values of keys containing `password`, `passwd`, `secret`, `token`, `apiKey` or `api_key` (case-insensitive) in JSON/form bodies and query strings; when the last URL path segment contains one of those words (`/api/systemSettings/keyBingMapsApiKey`), plain bodies and the `value` query parameter, also where the response echoes them; personal access tokens (`d2p_...`, or `d2pat_...` in older versions) anywhere in bodies and URLs.
 - The entry `comment` contains the user that made the request (`user=NAME`), when known.

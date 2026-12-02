@@ -12,6 +12,12 @@ local _M = {}
 
 local RULES_PATH = "/etc/d2-docker/request-logs.json"
 local LOGS_DIR = "/var/log/d2-docker/requests"
+local ROTATION_INTERVAL = 3600 -- seconds
+-- Over maxTotalMegabytes, delete the oldest files down to this fraction of it
+local SIZE_TARGET_FRACTION = 0.9
+-- Check the total size also when the files written since the last check exceed this fraction of
+-- maxTotalMegabytes, so a burst of requests cannot fill the disk between periodic rotations
+local SIZE_CHECK_FRACTION = 0.1
 
 local config -- nil: request logs disabled
 
@@ -47,6 +53,87 @@ local function read_request_body(max_bytes)
     end
 end
 
+local function max_total_bytes()
+    return config.maxTotalMegabytes * 1024 * 1024
+end
+
+local function file_size(path)
+    local file = io.open(path, "rb")
+    if not file then return 0 end
+    local size = file:seek("end") or 0
+    file:close()
+    return size
+end
+
+-- HAR files, oldest first (the filename starts with the time)
+local function list_har_files()
+    local names = {}
+    -- Safe because LOGS_DIR is a constant: a configurable path would make this a shell injection
+    local pipe = io.popen("ls -1 " .. LOGS_DIR)
+    if not pipe then return names end
+    for name in pipe:lines() do
+        if name:match("%.har$") then table.insert(names, name) end
+    end
+    pipe:close()
+    table.sort(names)
+    return names
+end
+
+-- Over maxTotalMegabytes: delete the oldest files
+local function enforce_max_size()
+    local paths, sizes, total = {}, {}, 0
+    for index, name in ipairs(list_har_files()) do
+        paths[index] = LOGS_DIR .. "/" .. name
+        sizes[index] = file_size(paths[index])
+        total = total + sizes[index]
+    end
+    if total <= max_total_bytes() then return end
+
+    local target, deleted = max_total_bytes() * SIZE_TARGET_FRACTION, 0
+    for index, path in ipairs(paths) do
+        if total <= target then break end
+        if os.remove(path) then
+            total = total - sizes[index]
+            deleted = deleted + 1
+        end
+    end
+    ngx.log(ngx.WARN, "Request logs: over maxTotalMegabytes, deleted the oldest ", deleted, " files")
+end
+
+local function delete_old_files()
+    -- Safe because LOGS_DIR is a constant: a configurable path would make this
+    -- format string a shell injection
+    local command = string.format("find %s -maxdepth 1 -name '*.har' -mmin +%d -delete",
+        LOGS_DIR, config.maxAgeDays * 24 * 60)
+    if not os.execute(command) then
+        ngx.log(ngx.ERR, "Request logs: rotation failed: ", command)
+    end
+end
+
+-- One rotation at a time across workers (periodic + triggered by writes)
+local function rotate_logs(premature)
+    if premature then return end
+
+    local state = ngx.shared.request_logs
+    if not state:add("rotating", true, 600) then return end
+    state:set("written_bytes", 0)
+
+    local ok, err = pcall(function()
+        delete_old_files()
+        enforce_max_size()
+    end)
+    if not ok then ngx.log(ngx.ERR, "Request logs: rotation failed: ", err) end
+    state:delete("rotating")
+end
+
+-- Count the bytes written since the last rotation, rotate early if they are too many
+local function track_written(bytes)
+    local written = ngx.shared.request_logs:incr("written_bytes", bytes, 0)
+    if written and written > max_total_bytes() * SIZE_CHECK_FRACTION then
+        rotate_logs(false)
+    end
+end
+
 local function write_har(premature, capture)
     if premature then return end
 
@@ -59,20 +146,10 @@ local function write_har(premature, capture)
         ngx.log(ngx.ERR, "Request logs: cannot write ", filename, ": ", err)
         return
     end
-    file:write(cjson.encode(har.build(capture, username)))
+    local text = cjson.encode(har.build(capture, username))
+    file:write(text)
     file:close()
-end
-
-local function rotate_logs(premature)
-    if premature then return end
-
-    -- Safe because LOGS_DIR is a constant: a configurable path would make this
-    -- format string a shell injection
-    local command = string.format("find %s -maxdepth 1 -name '*.har' -mmin +%d -delete",
-        LOGS_DIR, config.maxAgeDays * 24 * 60)
-    if not os.execute(command) then
-        ngx.log(ngx.ERR, "Request logs: rotation failed: ", command)
-    end
+    track_written(#text)
 end
 
 -- Phases
@@ -88,7 +165,8 @@ function _M.init()
     if not ok then error("Request logs: invalid rules (" .. RULES_PATH .. "): " .. result, 0) end
 
     config = result
-    ngx.log(ngx.NOTICE, "Request logs: enabled, rules: ", #config.rules)
+    ngx.log(ngx.NOTICE, "Request logs: enabled, rules: ", #config.rules, ", maxAgeDays: ", config.maxAgeDays,
+        ", maxBodyBytes: ", config.maxBodyBytes, ", maxTotalMegabytes: ", config.maxTotalMegabytes)
 end
 
 function _M.init_worker()
@@ -98,7 +176,7 @@ function _M.init_worker()
 
     if ngx.worker.id() == 0 then
         ngx.timer.at(0, rotate_logs)
-        ngx.timer.every(3600, rotate_logs)
+        ngx.timer.every(ROTATION_INTERVAL, rotate_logs)
     end
 end
 

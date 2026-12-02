@@ -96,7 +96,7 @@
         },
         {
             "comment": "Missing rules list logs nothing",
-            "config": { "maxAgeDays": 3, "maxBodyBytes": 1024 },
+            "config": { "maxAgeDays": 3, "maxBodyBytes": 1024, "maxTotalMegabytes": 2048 },
             "requests": [{ "method": "GET", "url": "/api/x", "status": "500", "expected": false }]
         },
         {
@@ -115,6 +115,7 @@
         { "comment": "maxAgeDays: null", "configText": "{\"maxAgeDays\": null}", "error": "maxAgeDays must be a positive integer" },
         { "comment": "maxAgeDays: Infinity", "configText": "{\"maxAgeDays\": Infinity}", "error": "maxAgeDays must be a positive integer" },
         { "comment": "maxBodyBytes: string", "config": { "maxBodyBytes": "1024" }, "error": "maxBodyBytes must be a positive integer" },
+        { "comment": "maxTotalMegabytes: negative", "config": { "maxTotalMegabytes": -1 }, "error": "maxTotalMegabytes must be a positive integer" },
         { "comment": "rules: null", "configText": "{\"rules\": null}", "error": "rules must be a list of objects" },
         { "comment": "rules: object", "config": { "rules": {} }, "error": "rules must be a list of objects" },
         { "comment": "rules: list of strings", "config": { "rules": ["x"] }, "error": "rules must be a list of objects" },

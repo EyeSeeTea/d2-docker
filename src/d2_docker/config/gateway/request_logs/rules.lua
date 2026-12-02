@@ -5,7 +5,7 @@ local cjson = require "cjson.safe"
 
 local _M = {}
 
-local DEFAULTS = { maxAgeDays = 7, maxBodyBytes = 1024 * 1024 }
+local DEFAULTS = { maxAgeDays = 7, maxBodyBytes = 1024 * 1024, maxTotalMegabytes = 1024 }
 local FIELDS = { method = true, url = true, status = true }
 local OPERATORS = { equal = true, notEqual = true, match = true, notMatch = true }
 local OPERATORS_LIST = "equal, match, notEqual, notMatch"
@@ -117,6 +117,7 @@ function _M.parse(text)
     return {
         maxAgeDays = data.maxAgeDays or DEFAULTS.maxAgeDays,
         maxBodyBytes = data.maxBodyBytes or DEFAULTS.maxBodyBytes,
+        maxTotalMegabytes = data.maxTotalMegabytes or DEFAULTS.maxTotalMegabytes,
         rules = rules,
     }
 end

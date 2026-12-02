@@ -22,16 +22,21 @@ local function is_object(value)
     return type(value) == "table" and not is_array(value)
 end
 
+-- cjson decodes 1 and 1.0 to the same number: both are integers (also in request_logs.py)
+local function is_integer(value)
+    return type(value) == "number" and value == math.floor(value) and value ~= math.huge and value ~= -math.huge
+end
+
 local function is_positive_integer(value)
-    return type(value) == "number" and value > 0 and value == math.floor(value)
+    return is_integer(value) and value > 0
 end
 
 -- Operands are strings. Status also accepts integers (i.e. 404)
 local function normalize_operand(field, value)
     if type(value) == "string" then
         return value
-    elseif field == "status" and type(value) == "number" and value == math.floor(value) then
-        return tostring(value)
+    elseif field == "status" and is_integer(value) then
+        return string.format("%d", value)
     end
 end
 
@@ -95,6 +100,7 @@ function _M.parse(text)
         fail("unknown keys: %s", table.concat(unknown_keys, ", "))
     end
 
+    -- An explicit null (cjson.null) is not nil: rejected, as in request_logs.py
     for key in pairs(DEFAULTS) do
         if data[key] ~= nil and not is_positive_integer(data[key]) then
             fail("%s must be a positive integer", key)

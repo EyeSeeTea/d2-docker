@@ -126,6 +126,8 @@ $ d2-docker request-logs --method POST --url metadata --merge imports.har
 - Skip buffering the response body when no rule can match from method/url alone (status is only
   known later).
 - Run log rotation from a periodic `ngx.timer.every`, not on every logged request.
+- `d2-docker start` and the gateway must accept the same rules files: cjson decodes `1` and `1.0` to
+  the same number, so both accept integers written as floats; both reject an explicit `null`.
 - README: document the options, the rules format and an example.
 
 ## User

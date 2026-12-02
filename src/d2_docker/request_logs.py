@@ -13,7 +13,8 @@ from urllib.parse import urlsplit
 
 from d2_docker import utils
 
-KEYS = {"maxAgeDays", "maxBodyBytes", "rules", "comment"}  # top-level keys of the rules file
+NUMERIC_KEYS = ["maxAgeDays", "maxBodyBytes"]
+KEYS = {*NUMERIC_KEYS, "rules", "comment"}  # top-level keys of the rules file
 FIELDS = {"method", "url", "status"}
 OPERATORS = {"equal", "notEqual", "match", "notMatch"}
 
@@ -69,9 +70,9 @@ def check_rules(text):
     if unknown_keys:
         raise error("unknown keys: {}".format(", ".join(sorted(unknown_keys))))
 
-    for key in ["maxAgeDays", "maxBodyBytes"]:
-        value = data.get(key)
-        if value is not None and (type(value) is not int or value <= 0):
+    # An explicit null is rejected, as in the gateway
+    for key in NUMERIC_KEYS:
+        if key in data and not (is_integer(data[key]) and data[key] > 0):
             raise error("{} must be a positive integer".format(key))
 
     rules = data.get("rules", [])
@@ -102,7 +103,17 @@ def is_valid_condition(field, value):
 
 def is_valid_operand(field, value):
     """Operands are strings. Status also accepts integers (i.e. 404)."""
-    return isinstance(value, str) or (field == "status" and type(value) is int)
+    return isinstance(value, str) or (field == "status" and is_integer(value))
+
+
+def is_integer(value):
+    """The gateway (cjson) decodes 1 and 1.0 to the same number: accept both, as it does."""
+    if isinstance(value, bool):
+        return False
+    elif isinstance(value, int):
+        return True
+    else:
+        return isinstance(value, float) and value.is_integer()
 
 
 # HAR files (d2-docker request-logs)

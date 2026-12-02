@@ -98,6 +98,11 @@
             "comment": "Missing rules list logs nothing",
             "config": { "maxAgeDays": 3, "maxBodyBytes": 1024 },
             "requests": [{ "method": "GET", "url": "/api/x", "status": "500", "expected": false }]
+        },
+        {
+            "comment": "Integers written as floats are integers (cjson decodes 1 and 1.0 to the same number)",
+            "configText": "{\"maxAgeDays\": 1.0, \"maxBodyBytes\": 1e3, \"rules\": [{\"status\": 404.0}]}",
+            "requests": [{ "method": "GET", "url": "/api/x", "status": "404", "expected": true }]
         }
     ],
     "invalid": [
@@ -107,7 +112,10 @@
         { "comment": "maxAgeDays: boolean", "config": { "maxAgeDays": true }, "error": "maxAgeDays must be a positive integer" },
         { "comment": "maxAgeDays: zero", "config": { "maxAgeDays": 0 }, "error": "maxAgeDays must be a positive integer" },
         { "comment": "maxAgeDays: not an integer", "config": { "maxAgeDays": 1.5 }, "error": "maxAgeDays must be a positive integer" },
+        { "comment": "maxAgeDays: null", "configText": "{\"maxAgeDays\": null}", "error": "maxAgeDays must be a positive integer" },
+        { "comment": "maxAgeDays: Infinity", "configText": "{\"maxAgeDays\": Infinity}", "error": "maxAgeDays must be a positive integer" },
         { "comment": "maxBodyBytes: string", "config": { "maxBodyBytes": "1024" }, "error": "maxBodyBytes must be a positive integer" },
+        { "comment": "rules: null", "configText": "{\"rules\": null}", "error": "rules must be a list of objects" },
         { "comment": "rules: object", "config": { "rules": {} }, "error": "rules must be a list of objects" },
         { "comment": "rules: list of strings", "config": { "rules": ["x"] }, "error": "rules must be a list of objects" },
         { "comment": "rules: list of lists", "config": { "rules": [["x"]] }, "error": "rules must be a list of objects" },

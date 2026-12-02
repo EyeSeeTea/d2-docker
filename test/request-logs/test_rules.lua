@@ -79,5 +79,52 @@ for _, redaction in ipairs(redactions) do
     check(actual == expected, string.format("redact %s %s -> %s (got %s)", mime_type, body, expected, actual))
 end
 
+-- Bodies: text or base64
+
+local utf8_trims = {
+    { "abc", "abc" },
+    { "caf\195\169", "caf\195\169" }, -- é complete
+    { "caf\195", "caf" }, -- é cut after its first byte
+    { "x\226\130", "x" }, -- € (3 bytes) cut after 2
+    { "x\240\159\152", "x" }, -- 4-byte emoji cut after 3
+    { "x\240\159\152\128", "x\240\159\152\128" },
+    { "", "" },
+}
+
+for _, trim in ipairs(utf8_trims) do
+    local actual = har.trim_partial_utf8(trim[1])
+    check(actual == trim[2], string.format("trim_partial_utf8 %q -> %q (got %q)", trim[1], trim[2], actual))
+end
+
+local function check_body_text(body, truncated, expected_text, expected_encoding)
+    local text, encoding = har.body_text(body, truncated)
+    check(text == expected_text and encoding == expected_encoding,
+        string.format("body_text %q (truncated: %s) -> %q %s (got %q %s)", body, tostring(truncated),
+            expected_text, tostring(expected_encoding), text, tostring(encoding)))
+end
+
+check_body_text('{"name":"caf\195\169"}', false, '{"name":"caf\195\169"}', nil)
+check_body_text("PK\3\4\181\0", false, ngx.encode_base64("PK\3\4\181\0"), "base64")
+-- Truncated inside a multibyte character: still text
+check_body_text('{"name":"caf\195', true, '{"name":"caf', nil)
+-- Not truncated: an incomplete sequence is binary
+check_body_text('caf\195', false, ngx.encode_base64("caf\195"), "base64")
+
+-- A binary request body is base64-encoded, so the HAR document is valid UTF-8 JSON
+local capture = {
+    started = 0, time_ms = 1, method = "POST", url = "http://host/api/metadata?token=abc", query_string = "token=abc",
+    http_version = "HTTP/1.1", status = 200, server_address = "127.0.0.1",
+    request_headers = { ["content-type"] = "application/zip" },
+    request_body = "PK\3\4\181\0", request_body_truncated = false, request_body_size = 6,
+    response_headers = { ["content-type"] = "application/json" },
+    response_body = "{}", response_body_truncated = false, response_body_size = 2,
+}
+local entry = har.build(capture, "admin").log.entries[1]
+check(entry.request.postData.text == ngx.encode_base64(capture.request_body), "binary request body: base64 text")
+check(entry.request.postData._encoding == "base64", "binary request body: _encoding")
+check(entry.comment == "user=admin, request body base64", "binary request body: comment (got " .. entry.comment .. ")")
+local _, _, utf8_err = ngx.re.find(cjson.encode(har.build(capture, "admin")), "", "ujo")
+check(not utf8_err, "binary request body: HAR document is valid UTF-8")
+
 print(string.format("Lua: %d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

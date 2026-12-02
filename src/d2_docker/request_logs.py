@@ -192,7 +192,8 @@ def read_entries(directory, filters):
 def read_har_entry(path):
     """Return the single entry of a HAR file written by the gateway, or None if unreadable."""
     try:
-        with open(path) as har_file:
+        # errors="replace": files written before binary request bodies were base64-encoded
+        with open(path, encoding="utf-8", errors="replace") as har_file:
             return json.load(har_file)["log"]["entries"][0]
     except (OSError, ValueError, KeyError, IndexError) as exc:
         utils.logger.warning("Cannot read {}: {}".format(path, exc))

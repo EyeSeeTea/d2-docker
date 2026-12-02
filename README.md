@@ -172,6 +172,7 @@ Example `rules.json`:
 - A field value is a string (exact match) or an object with one operator: `equal`, `notEqual`, `match` (PCRE regex) or `notMatch`. For `status`, integers are also accepted (`"status": 404`).
 - `comment` keys are ignored.
 - `maxAgeDays` (default 7): older files are deleted. `maxBodyBytes` (default 1 MiB): longer bodies are truncated.
+- Binary bodies (zip files, images, ...) are stored base64-encoded. For request bodies, the entry has a custom `_encoding: "base64"` field in `postData` and its `comment` says `request body base64`.
 - Secrets are redacted: `Authorization`, `Cookie` and `Set-Cookie` headers, and `password` fields in JSON/form bodies.
 - The entry `comment` contains the user that made the request (`user=NAME`), when known.
 - The rules are read when the gateway starts. After editing them, restart it: `docker restart <gateway-container>`.

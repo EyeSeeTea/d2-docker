@@ -60,8 +60,12 @@ $ d2-docker start eyeseetea/dhis2-data:2.42-sierra-leone \
 - One HAR 1.2 file per logged request: `<DIR>/<YYYY-MM-DD_HH_MM_SS_mmm>-<METHOD>-<STATUS>-<rand>.har`
   (opens in Firefox/Chrome devtools, Network tab -> import).
 - Includes request/response headers, query string, cookies and bodies.
-- Bodies are truncated to `maxBodyBytes` (default 1 MiB); the HAR entry `comment` flags it.
-  Non-UTF-8 bodies (images, ...) are stored base64-encoded.
+- Bodies are truncated to `maxBodyBytes` (default 1 MiB); the HAR entry `comment` flags it. An
+  incomplete UTF-8 sequence left at the end by the truncation is dropped, so the body stays text.
+- Non-UTF-8 bodies (zip files, images, ...) are stored base64-encoded: response `content.encoding`
+  (HAR 1.2); request `postData._encoding` (custom field, `postData` has no `encoding` in HAR 1.2)
+  plus `request body base64` in the entry `comment`. A raw non-UTF-8 string would make the whole
+  file invalid JSON.
 - Files older than `maxAgeDays` are deleted (default 7).
 
 Secrets are redacted (`<redacted>`) before writing:
@@ -156,4 +160,5 @@ The lookup uses cosockets, which are not available in `log_by_lua`: run lookup +
 - Large request body (e.g. a metadata import of a few MB) is logged (temp file path), truncated.
 - Workers can write into the mounted logs directory.
 - Secrets redacted: login, Basic auth, user creation with password.
+- Binary request body (metadata zip import): the HAR file is valid JSON, body base64-encoded.
 - Username resolved for session, Basic auth and API token requests.

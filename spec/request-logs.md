@@ -70,9 +70,22 @@ $ d2-docker start eyeseetea/dhis2-data:2.42-sierra-leone \
 
 Secrets are redacted (`<redacted>`) before writing:
 
-- Header values: `Authorization`, `Cookie`, `Set-Cookie` (and the HAR `cookies` arrays).
-- JSON and form bodies: values of keys matching `password` (case-insensitive). Covers login
-  (`/api/auth/login`), user create/update and password changes.
+- Header values: `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key` (and
+  the HAR `cookies` arrays).
+- Keys containing `password`, `passwd`, `secret`, `token`, `apiKey` or `api_key` (case-insensitive),
+  in JSON bodies, form bodies and query strings (`request.url` and `queryString`). Covers login
+  (`/api/auth/login`), user create/update, password changes, OAuth2 clients (`secret`), route
+  auth configs and restore links (`?token=`). Not plain `key`: every DHIS2 system setting starts with
+  it.
+- Secret resources: when the last URL path segment contains one of those words (i.e.
+  `/api/systemSettings/keyBingMapsApiKey`), a request or response body that is not a JSON
+  object/array or a form is the secret itself (`text/plain` value): redacted whole. Also the
+  `value` query parameter (`POST /api/systemSettings/KEY?value=...`). Those values are also replaced
+  in the response, which may echo them (`set to value '...'`). JSON bodies keep the key-based
+  redaction, so `/api/apiToken` requests and responses stay readable.
+- A JSON value truncated by `maxBodyBytes` (no closing quote) is also redacted.
+- Personal access tokens (`d2p_...`, or `d2pat_...` in older versions) anywhere in bodies and URLs:
+  the `POST /api/apiToken` response returns the new token in a `key` field.
 
 ## Access
 
@@ -159,6 +172,6 @@ The lookup uses cosockets, which are not available in `log_by_lua`: run lookup +
 - Logged bodies are readable text, not gzip (nginx gzip filter and/or core compression).
 - Large request body (e.g. a metadata import of a few MB) is logged (temp file path), truncated.
 - Workers can write into the mounted logs directory.
-- Secrets redacted: login, Basic auth, user creation with password.
+- Secrets redacted: login, Basic auth, user creation with password, personal access token creation.
 - Binary request body (metadata zip import): the HAR file is valid JSON, body base64-encoded.
 - Username resolved for session, Basic auth and API token requests.

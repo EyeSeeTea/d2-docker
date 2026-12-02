@@ -65,6 +65,24 @@ end
 
 local redactions = {
     { "application/json", '{"username":"admin","password":"district"}', '{"username":"admin","password":"<redacted>"}' },
+    -- Body truncated inside the value (maxBodyBytes)
+    { "application/json", '{"username":"admin","password":"distr', '{"username":"admin","password":"<redacted>"' },
+    { "application/json", '{"password":"a\\', '{"password":"<redacted>"' },
+    -- Other secret keys
+    { "application/json", '{"accessToken":"a","refresh_token":"b","clientSecret":"c"}',
+        '{"accessToken":"<redacted>","refresh_token":"<redacted>","clientSecret":"<redacted>"}' },
+    { "application/json", '{"auth":{"type":"api-query-params","apiKey":"a","passwd":"b"}}',
+        '{"auth":{"type":"api-query-params","apiKey":"<redacted>","passwd":"<redacted>"}}' },
+    -- Not "key": DHIS2 system settings
+    { "application/json", '{"keyFlag":"x","key":"y"}', '{"keyFlag":"x","key":"y"}' },
+    -- Personal access tokens anywhere (POST /api/apiToken response)
+    { "application/json", '{"response":{"uid":"abc","key":"d2pat_a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P61234567890"}}',
+        '{"response":{"uid":"abc","key":"<redacted>"}}' },
+    { "text/plain", "token d2pat_abc123 used", "token <redacted> used" },
+    { "application/json", '{"response":{"key":"d2p_a849Fh0zfk18REUwzNyCH29vGrMpRQnLdG0WM2MdawQt2e0xnT"}}',
+        '{"response":{"key":"<redacted>"}}' },
+    { "text/plain", "xd2p_abc", "xd2p_abc" },
+    { "application/x-www-form-urlencoded", "token=a&access_token=b&x=1", "token=<redacted>&access_token=<redacted>&x=1" },
     { "application/json", '{"userCredentials":{"password": "a\\"b"},"x":1}', '{"userCredentials":{"password": "<redacted>"},"x":1}' },
     { "application/json", '{"oldPassword":"a","newPassword":"b"}', '{"oldPassword":"<redacted>","newPassword":"<redacted>"}' },
     { "application/json;charset=UTF-8", '{"PASSWORD":"a"}', '{"PASSWORD":"<redacted>"}' },
@@ -75,8 +93,51 @@ local redactions = {
 
 for _, redaction in ipairs(redactions) do
     local mime_type, body, expected = unpack(redaction)
-    local actual = har.redact_body(body, mime_type)
+    local actual = har.redact_body(body, mime_type, false)
     check(actual == expected, string.format("redact %s %s -> %s (got %s)", mime_type, body, expected, actual))
+end
+
+-- Secret path (POST /api/systemSettings/keyBingMapsApiKey): an unstructured body is the secret
+local secret_path_redactions = {
+    { "text/plain", "abc123", "<redacted>" },
+    { "application/json", '"abc123"', "<redacted>" },
+    { "application/octet-stream", "\181\0abc", "<redacted>" },
+    { "application/json", '{"keyBingMapsApiKey":"abc","x":1}', '{"keyBingMapsApiKey":"<redacted>","x":1}' },
+    { "application/json", ' [{"id":"x"}]', ' [{"id":"x"}]' },
+    { "application/x-www-form-urlencoded", "value=abc&x=1", "value=<redacted>&x=1" },
+}
+
+for _, redaction in ipairs(secret_path_redactions) do
+    local mime_type, body, expected = unpack(redaction)
+    local actual = har.redact_body(body, mime_type, true)
+    check(actual == expected, string.format("redact (secret path) %s %q -> %q (got %q)", mime_type, body, expected, actual))
+end
+
+local paths = {
+    { "http://host/api/systemSettings/keyBingMapsApiKey", true },
+    { "http://host/api/systemSettings/keyEmailPassword/", true },
+    { "http://host/api/apiToken", true },
+    { "http://host/api/systemSettings/keyApplicationTitle", false },
+    { "http://host/api/token/x", false },
+    { "http://host/api/me", false },
+}
+
+for _, path in ipairs(paths) do
+    check(har.is_secret_path(path[1]) == path[2], string.format("is_secret_path %s -> %s", path[1], tostring(path[2])))
+end
+
+local urls = {
+    { "http://host/api/systemSettings/keyGoogleMapsApiKey?value=abc", "http://host/api/systemSettings/keyGoogleMapsApiKey?value=<redacted>" },
+    { "http://host/api/systemSettings/keyApplicationTitle?value=abc", "http://host/api/systemSettings/keyApplicationTitle?value=abc" },
+    { "http://host/api/me", "http://host/api/me" },
+    { "http://host/api/x?a=1&token=abc&b=2", "http://host/api/x?a=1&token=<redacted>&b=2" },
+    { "http://host/restore?Password=a", "http://host/restore?Password=<redacted>" },
+    { "http://host/api/x?q=d2pat_abc", "http://host/api/x?q=<redacted>" },
+}
+
+for _, url in ipairs(urls) do
+    local actual = har.redact_url(url[1])
+    check(actual == url[2], string.format("redact url %s -> %s (got %s)", url[1], url[2], actual))
 end
 
 -- Bodies: text or base64
@@ -123,8 +184,49 @@ local entry = har.build(capture, "admin").log.entries[1]
 check(entry.request.postData.text == ngx.encode_base64(capture.request_body), "binary request body: base64 text")
 check(entry.request.postData._encoding == "base64", "binary request body: _encoding")
 check(entry.comment == "user=admin, request body base64", "binary request body: comment (got " .. entry.comment .. ")")
+check(entry.request.url == "http://host/api/metadata?token=<redacted>", "request url redacted")
+check(entry.request.queryString[1].value == "<redacted>", "query string redacted")
 local _, _, utf8_err = ngx.re.find(cjson.encode(har.build(capture, "admin")), "", "ujo")
 check(not utf8_err, "binary request body: HAR document is valid UTF-8")
+
+-- Secret path in a whole entry: body, url and query string
+local setting = har.build({
+    started = 0, time_ms = 1, method = "POST", url = "http://host/api/systemSettings/keyBingMapsApiKey?value=abc",
+    query_string = "value=abc", http_version = "HTTP/1.1", status = 200, server_address = "127.0.0.1",
+    request_headers = { ["content-type"] = "text/plain" }, request_body = "abc", request_body_truncated = false,
+    request_body_size = 3, response_headers = { ["content-type"] = "text/plain" }, response_body = "abc",
+    response_body_truncated = false, response_body_size = 3,
+}, "admin").log.entries[1]
+check(setting.request.postData.text == "<redacted>", "secret path: request body redacted")
+check(setting.response.content.text == "<redacted>", "secret path: text response redacted")
+check(setting.request.url:find("value=<redacted>", 1, true) ~= nil, "secret path: url value redacted")
+check(setting.request.queryString[1].value == "<redacted>", "secret path: queryString value redacted")
+
+-- The server echoes the value: "System setting 'keyBingMapsApiKey' set to value '...'"
+local echo_response = '{"status":"OK","message":"System setting \'keyBingMapsApiKey\' set to value \'%s\'."}'
+local echo_cases = {
+    { "text/plain", "Secret1234", "" },
+    { "application/json", ' "Secret1234" ', "" },
+    { "application/x-www-form-urlencoded", "value=Secret1234", "" },
+    { nil, nil, "value=Secret1234" },
+}
+for _, case in ipairs(echo_cases) do
+    local mime_type, body, query_string = unpack(case)
+    local echoed = har.build({
+        started = 0, time_ms = 1, method = "POST", url = "http://host/api/systemSettings/keyBingMapsApiKey?" .. query_string,
+        query_string = query_string, http_version = "HTTP/1.1", status = 200, server_address = "127.0.0.1",
+        request_headers = { ["content-type"] = mime_type }, request_body = body, request_body_truncated = false,
+        request_body_size = body and #body or 0, response_headers = { ["content-type"] = "application/json" },
+        response_body = echo_response:format("Secret1234"), response_body_truncated = false, response_body_size = 80,
+    }, "admin").log.entries[1]
+    check(echoed.response.content.text == echo_response:format("<redacted>"),
+        string.format("secret path: echoed value redacted (%s %s %s): %s", tostring(mime_type), tostring(body),
+            query_string, echoed.response.content.text))
+end
+check(har.redact_values("abc", { "ab" }) == "abc", "redact_values: short values skipped")
+check(har.redact_values("a.b a.b", { "a.b" }) == "a.b a.b", "redact_values: 3 chars skipped")
+check(har.redact_values("x%y x%y", { "x%y!" }) == "x%y x%y", "redact_values: no match")
+check(har.redact_values("1 a%b. 2 a%b.", { "a%b." }) == "1 <redacted> 2 <redacted>", "redact_values: plain match (no patterns)")
 
 print(string.format("Lua: %d passed, %d failed", passed, failed))
 os.exit(failed == 0 and 0 or 1)

@@ -6,24 +6,117 @@ local http = require "request_logs.http"
 local _M = {}
 
 local REDACTED = "<redacted>"
-local REDACTED_HEADERS = { authorization = true, cookie = true, ["set-cookie"] = true }
-local PASSWORD_JSON_RE = [[("[^"]*password[^"]*"\s*:\s*)"(?:[^"\\]|\\.)*"]]
-local PASSWORD_FORM_RE = [[((?:^|&)[^=&]*password[^=&]*=)[^&]*]]
+local REDACTED_HEADERS = {
+    authorization = true,
+    ["proxy-authorization"] = true,
+    cookie = true,
+    ["set-cookie"] = true,
+    ["x-api-key"] = true,
+}
+-- Keys (JSON, form, query string, last URL path segment) whose values are secrets, case-insensitive.
+-- Not plain "key": every DHIS2 system setting starts with it.
+local SECRET_WORDS = "(?:password|passwd|secret|token|apikey|api_key)"
+local SECRET_KEY_RE = [=[[^"=&]*]=] .. SECRET_WORDS .. [=[[^"=&]*]=]
+-- The resource is a secret, i.e. /api/systemSettings/keyBingMapsApiKey (body or ?value= is the secret)
+local SECRET_PATH_RE = "/[^/]*" .. SECRET_WORDS .. "[^/]*/?$"
+-- The closing quote may be missing: the body was truncated inside the value
+local SECRET_JSON_RE = [[("]] .. SECRET_KEY_RE .. [["\s*:\s*)"(?:[^"\\]|\\.)*(?:"|\\?$)]]
+local SECRET_FORM_RE = [[((?:^|&)]] .. SECRET_KEY_RE .. [[=)[^&]*]]
+local VALUE_PARAM_RE = [[((?:^|&)value=)[^&]*]]
+local STRUCTURED_BODY_RE = [=[^\s*[\[{]]=]
+-- DHIS2 personal access tokens (d2p_, older versions d2pat_), wherever they appear (POST /api/apiToken)
+local ACCESS_TOKEN_RE = [[\bd2p(?:at)?_[A-Za-z0-9]+]]
 
 -- HAR lists must be encoded as [] even when empty (cjson defaults to {})
 local function empty_array()
     return setmetatable({}, cjson.empty_array_mt)
 end
 
--- Redact the values of keys matching "password" in JSON and form bodies
-function _M.redact_body(body, mime_type)
+local function redact_access_tokens(text)
+    return (ngx.re.gsub(text, ACCESS_TOKEN_RE, REDACTED, "jo"))
+end
+
+-- Whether the last segment of a URL path (no query string) names a secret
+function _M.is_secret_path(path)
+    return ngx.re.find(path or "", SECRET_PATH_RE, "ijo") ~= nil
+end
+
+-- Redact the values of secret keys in a query string or form body (a=1&b=2). For a secret path,
+-- also the value parameter (POST /api/systemSettings/KEY?value=...).
+function _M.redact_form(text, secret_path)
+    if not text or text == "" then return text end
+    local redacted = ngx.re.gsub(text, SECRET_FORM_RE, "$1" .. REDACTED, "ijo")
+    if secret_path then redacted = ngx.re.gsub(redacted, VALUE_PARAM_RE, "$1" .. REDACTED, "jo") end
+    return redact_access_tokens(redacted)
+end
+
+-- Redact the values of secret keys in JSON and form bodies, and access tokens in any body. For a
+-- secret path, an unstructured body (not a JSON object/array or a form) is the secret itself.
+function _M.redact_body(body, mime_type, secret_path)
     if not body or body == "" then return body end
 
     if (mime_type or ""):find("x-www-form-urlencoded", 1, true) then
-        return (ngx.re.gsub(body, PASSWORD_FORM_RE, "$1" .. REDACTED, "ijo"))
+        return _M.redact_form(body, secret_path)
+    elseif secret_path and not ngx.re.find(body, STRUCTURED_BODY_RE, "jo") then
+        return REDACTED
     else
-        return (ngx.re.gsub(body, PASSWORD_JSON_RE, '$1"' .. REDACTED .. '"', "ijo"))
+        return redact_access_tokens((ngx.re.gsub(body, SECRET_JSON_RE, '$1"' .. REDACTED .. '"', "ijo")))
     end
+end
+
+local function split_url(url)
+    local base, query = url:match("^([^?]*)%?(.*)$")
+    return base or url, query
+end
+
+local function value_params(form)
+    local values = {}
+    for _, value in ipairs(http.values(ngx.decode_args(form or "", 0).value)) do
+        if type(value) == "string" then table.insert(values, value) end
+    end
+    return values
+end
+
+-- Values sent to a secret resource (plain or JSON string body, value parameter of the body or the
+-- query string). The server may echo them (POST /api/systemSettings/KEY responds "set to value '...'").
+function _M.secret_values(body, mime_type, query_string)
+    local values = value_params(query_string)
+    if body and body ~= "" then
+        if (mime_type or ""):find("x-www-form-urlencoded", 1, true) then
+            for _, value in ipairs(value_params(body)) do table.insert(values, value) end
+        elseif not ngx.re.find(body, STRUCTURED_BODY_RE, "jo") then
+            local unquoted = body:match('^%s*"(.*)"%s*$') or body:match("^%s*(.-)%s*$")
+            table.insert(values, unquoted)
+        end
+    end
+    return values
+end
+
+-- Replace the given values wherever they appear. Short values are skipped: too many false matches.
+function _M.redact_values(text, values)
+    if not text then return text end
+    for _, value in ipairs(values) do
+        if #value >= 4 then
+            local parts, position = {}, 1
+            while true do
+                local first, last = text:find(value, position, true)
+                if not first then break end
+                table.insert(parts, text:sub(position, first - 1))
+                table.insert(parts, REDACTED)
+                position = last + 1
+            end
+            table.insert(parts, text:sub(position))
+            text = table.concat(parts)
+        end
+    end
+    return text
+end
+
+-- Redact the query string of a URL (scheme://host/path?query)
+function _M.redact_url(url)
+    local base, query = split_url(url)
+    if not query then return url end
+    return base .. "?" .. _M.redact_form(query, _M.is_secret_path(base))
 end
 
 local function har_time(seconds)
@@ -50,9 +143,10 @@ local function har_cookies(cookies)
     return out
 end
 
-local function har_query_string(query_string)
+-- Redacted before decoding, so the values of secret keys never appear
+local function har_query_string(query_string, secret_path)
     local out = empty_array()
-    for name, value in pairs(ngx.decode_args(query_string or "", 0)) do
+    for name, value in pairs(ngx.decode_args(_M.redact_form(query_string, secret_path) or "", 0)) do
         for _, single in ipairs(http.values(value)) do
             table.insert(out, { name = name, value = tostring(single) })
         end
@@ -120,9 +214,13 @@ function _M.build(capture, username)
     local request_mime_type = http.get(capture.request_headers, "content-type")
     local response_mime_type = http.get(capture.response_headers, "content-type")
 
+    local secret_path = _M.is_secret_path(split_url(capture.url))
+    local secret_values = secret_path
+        and _M.secret_values(capture.request_body, request_mime_type, capture.query_string) or {}
+
     local post_data
     if capture.request_body then
-        local body = _M.redact_body(capture.request_body, request_mime_type)
+        local body = _M.redact_body(capture.request_body, request_mime_type, secret_path)
         post_data = har_post_data(body, request_mime_type, capture.request_body_truncated)
     end
 
@@ -133,10 +231,10 @@ function _M.build(capture, username)
         _user = username, -- custom field (HAR allows _-prefixed), read by d2_docker/request_logs.py
         request = {
             method = capture.method,
-            url = capture.url,
+            url = _M.redact_url(capture.url),
             httpVersion = capture.http_version,
             headers = har_headers(capture.request_headers),
-            queryString = har_query_string(capture.query_string),
+            queryString = har_query_string(capture.query_string, secret_path),
             cookies = har_cookies(http.request_cookies(capture.request_headers["cookie"])),
             headersSize = -1,
             bodySize = capture.request_body_size,
@@ -148,8 +246,9 @@ function _M.build(capture, username)
             httpVersion = capture.http_version,
             headers = har_headers(capture.response_headers),
             cookies = har_cookies(http.response_cookies(capture.response_headers["set-cookie"])),
-            content = har_content(_M.redact_body(capture.response_body, response_mime_type), response_mime_type,
-                capture.response_body_truncated),
+            content = har_content(
+                _M.redact_values(_M.redact_body(capture.response_body, response_mime_type, secret_path), secret_values),
+                response_mime_type, capture.response_body_truncated),
             redirectURL = http.get(capture.response_headers, "location") or "",
             headersSize = -1,
             bodySize = capture.response_body_size,

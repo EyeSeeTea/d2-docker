@@ -1,15 +1,21 @@
 ## Requirements
 
 - Operating System: GNU/Linux or Windows 10.
-- Python >= 3.5 (with setuptools)
+- Python >= 3.10 (3.12 recommended)
 - Docker >= 20.10.13
 - Docker compose >= 2.0
 - RAM memory: At least 4Gb for instance, preferably 8Gb.
 
-On Ubuntu 22.04:
+On Ubuntu 22.04 / 24.04:
 
 ```
-$ sudo apt install docker.io docker-compose-v2 python3 python3-setuptools
+$ sudo apt install docker.io docker-compose-v2 python3 python3-venv
+```
+
+On Red Hat 9 (its `python3` is 3.9, too old), install Python 3.12:
+
+```
+$ sudo dnf install python3.12
 ```
 
 On Windows 10:
@@ -21,22 +27,32 @@ On Windows 10:
 
 ## Install
 
-On GNU/Linux:
+On GNU/Linux, d2-docker is installed in its own virtual environment (`/opt/d2-docker`), so it does not mix with the system Python packages, and the `d2-docker` command is linked in `/usr/local/bin`. From the d2-docker folder:
 
 ```
-$ sudo python3 setup.py install
+$ sudo python3 -m venv /opt/d2-docker        # Red Hat 9: sudo python3.12 -m venv /opt/d2-docker
+$ sudo /opt/d2-docker/bin/pip install .
+$ sudo ln -sf /opt/d2-docker/bin/d2-docker /usr/local/bin/d2-docker
 ```
 
-If you are behind a proxy you must execute the following line to make proxy running installing pip packages:
+To upgrade, after updating the d2-docker folder (Ex: `git pull`), pip replaces the installed version:
 
 ```
-sudo -E python3 setup.py install
+$ sudo /opt/d2-docker/bin/pip install --upgrade .
 ```
+
+If you are behind a proxy, pass it to pip (or keep your `https_proxy` variable with `sudo -E`):
+
+```
+$ sudo /opt/d2-docker/bin/pip install --proxy http://PROXY:PORT .
+```
+
+If d2-docker was installed before with `python3 setup.py install`, the `ln -sf` above replaces its command. The old files in `/usr/local/lib/python3.*/dist-packages/` (`d2_docker-*.egg` and its dependencies) are not used anymore.
 
 For Windows, open a terminal as an Administrator and run:
 
 ```
-$ python setup.py install
+$ python -m pip install .
 ```
 
 ## Usage
@@ -92,9 +108,9 @@ Some notes:
 - Use option `--run-sql=DIRECTORY` to run SQL files (.sql, .sql.gz or .dump files) after the DB has been initialized. SQL files containing "strict" in their name will cause `d2-docker start` to stop if an error occurs.
 - Use option `--run-scripts=DIRECTORY` to run shell scripts (.sh) from a directory within the `dhis2-core` container. By default, a script is run **after** postgres starts (`host=db`, `port=5432`) but **before** Tomcat starts; if its filename starts with prefix "post", it will be run **after** Tomcat is available. `curl` and typical shell tools are available on that Alpine Linux environment. Note that the Dhis2 endpoint is always `http://localhost:8080/${deployPath}`, regardless of the public port that the instance is exposed to.
 - Use option `--java-opts="JAVA_OPTS"` to override the default JAVA_OPTS for the Tomcat process. That's tipically used to set the maximum/initial Heap Memory size (for example: `--java-opts="-Xmx3500m -Xms2500m"`)
-- Use option `--postgis-version=13-3.1-alpine` to specify the PostGIS version to use. By default, 10-2.5-alpine is used.
-- Use option `--debug-port=PORT` to specify the debug port of the Tomcat process.
-- Use option `--external-db-volume=VOLUME_ABSOLUTE_PATH` to create or use a persistent volume for the database located at `VOLUME_ABSOLUTE_PATH`.
+- Use option `--postgis-version=14-3.6-alpine` to specify the PostGIS version to use. By default, the tag of `src/d2_docker/images/dhis2-db/Dockerfile` is used (`16-3.6-alpine`). A DB volume can only be opened by its own PostgreSQL major: an existing instance with another major needs this option with `-k`, see [Change the PostgreSQL major of an instance](#change-the-postgresql-major-of-an-instance). On start, the PostGIS extensions of an existing DB are upgraded to the PostGIS version of the image when needed; this cannot be undone, so the instance cannot go back to an older PostGIS image afterwards.
+- Use option `--debug-port=PORT` to specify the debug port of the Tomcat process. It is published on `127.0.0.1` only, use `--debug-port=0.0.0.0:PORT` for all interfaces (the debug agent has no authentication).
+- Use option `--external-db-volume=VOLUME_ABSOLUTE_PATH` to create or use a persistent volume for the database located at `VOLUME_ABSOLUTE_PATH`. The directory keeps its DB also on a start without `-k`, so its PostgreSQL major must be the one of the postgis image (`start` fails otherwise). A start without `-k` loads the dump of the image again on top of that DB (errors and duplicated rows), so use it only with an empty directory, and use `-k` to keep an existing DB.
 - Use option `--external-db-url=POSTGRES_URL` to connect to an external PostgreSQL database instead of using the DB container. The URL should be in the format `postgresql://USER:PASSWORD@HOST:PORT/DBNAME`. Note that you have to configure the DB to accept connections from the docker internal network.
 - The previous `--external-db-volume` and `--external-db-url` options are mutually exclusive.
 - Use option `--load-dump-from-data` with `--external-db-url` to import the SQL dump to the external database. Equivalent to running without `-k`/`--keep-containers`. The receiving DB should have the appropriate config (DB owner, user permissions, postgis extension).
@@ -136,6 +152,42 @@ Note that you should not change the catalina connector port (8080, by default). 
     ...
 />
 ```
+
+#### Custom Nginx nginx.conf
+
+Copy the default [nginx.conf](https://github.com/EyeSeeTea/d2-docker/blob/master/src/d2_docker/config/nginx.conf) and use it as a template to create your own configuration. Then pass it to the `start` command:
+
+```
+$ d2-docker start --nginx-conf=nginx.conf ...
+```
+
+The file is mounted (read-only) in the gateway container, so you can edit it in the host and reload nginx with `docker exec <gateway-container> nginx -s reload`. Keep the upstream pointing to `core:8080`.
+
+Note that the container only sees the changes when the file is written in place. Editors and tools that replace the file (vim by default, `sed -i`) leave the container with the old content and the reload does nothing: run `docker restart <gateway-container>` instead, which mounts the file again.
+
+#### Custom Postgres settings
+
+Copy the default [postgresql.conf](https://github.com/EyeSeeTea/d2-docker/blob/master/src/d2_docker/config/postgresql.conf) and use it as a template to create your own configuration. Then pass it to the `start` command:
+
+```
+$ d2-docker start --postgres-conf=postgresql.conf ...
+```
+
+The settings in the file (`name = value`) are passed to postgres as command-line options (`-c name=value`), so they override the image's postgresql.conf and any setting not listed keeps the image default. They are printed on start. To check the active values and where they come from:
+
+```
+$ echo "SELECT name, setting, unit, source FROM pg_settings WHERE source <> 'default';" > settings.sql
+$ d2-docker run-sql settings.sql
+```
+
+Note that `jit` is not available in Postgres < 11; remove it from the file when using an older `--postgis-version`.
+
+#### Note on custom configuration
+
+d2-docker does not store the options an instance was started with. The custom files (`--dhis-conf`, `--tomcat-server-xml`, `--nginx-conf`, `--postgres-conf`) and options like `--enable-postgres-queries-logging` only apply to the containers created by that `start`. If the containers are recreated without them, they use the defaults again:
+
+- `d2-docker start -k` without the options: pass them again on every start.
+- `d2-docker run-sql` on a stopped instance: it starts the `db` container with the default Postgres settings.
 
 ### Run terminal shell in DHIS2 core container
 
@@ -300,6 +352,31 @@ upgrade-sierra/2.31/some-metadata-used-by-the-script.json
 upgrade-sierra/2.32/fix-org-units-geometry.sql
 ```
 
+### Change the PostgreSQL major of an instance
+
+A DB volume can only be opened by its own PostgreSQL major. To move an instance to the default major (`16-3.6-alpine`), recreate its DB from a dump:
+
+```console
+$ d2-docker commit eyeseetea/dhis2-data:2.41-sierra
+$ d2-docker stop eyeseetea/dhis2-data:2.41-sierra
+$ d2-docker start eyeseetea/dhis2-data:2.41-sierra
+```
+
+`commit` saves the DB and files of the running instance into the image, and `start` without `-k` removes the old volumes and loads that dump. Check that `commit` finished without errors before starting without `-k`, or keep a copy first (`d2-docker copy IMAGE IMAGE-backup`). Analytics tables are not included in the dump: regenerate them after the start.
+
+If the instance is stopped, start it first with its current major: `d2-docker start -k --postgis-version=14-3.6-alpine IMAGE`. To keep an instance on PostgreSQL 14, always start it with that option.
+
+With `--external-db-volume`, the DB files are in that directory and `start` without `-k` does not remove them, so the steps above would open the PostgreSQL 14 files again (and `start` fails). Start on a new empty directory instead, so that the dump is loaded into a new PostgreSQL 16 DB:
+
+```console
+$ d2-docker commit eyeseetea/dhis2-data:2.41-sierra
+$ d2-docker stop eyeseetea/dhis2-data:2.41-sierra
+$ mkdir /srv/pgdata-2.41-sierra-pg16
+$ d2-docker start --external-db-volume=/srv/pgdata-2.41-sierra-pg16 eyeseetea/dhis2-data:2.41-sierra
+```
+
+Keep the old directory until the new instance is checked: it still holds the PostgreSQL 14 DB.
+
 ## Clean-up
 
 Docker infrastructure (images, networks, containers, volumes) takes up a lot of hard-disk space.
@@ -391,7 +468,7 @@ The startup script in the core container expects a `/opt/glowroot.zip` file; if 
 The only needed parameter to use glowroot is the `--glowroot-port`, as the metrics are exposes through its own http connection, so the port must be opened in the container.
 To use glowroot:
 
-- start d2-docker with `--glowroot-port=<PORT>` (default port for glowroot is 4000, but any available port can be used)
+- start d2-docker with `--glowroot-port=<PORT>` (default port for glowroot is 4000, but any available port can be used). It is published on `127.0.0.1` only, use `--glowroot-port=0.0.0.0:<PORT>` for all interfaces.
 - download the latest version of glowroot to the host machine:
 
 ```

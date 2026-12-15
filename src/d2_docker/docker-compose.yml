@@ -52,7 +52,7 @@ services:
         ports:
             - "${DB_PORT}"
     gateway:
-        image: "nginx:1.31.9-alpine"
+        image: "nginx:1.31.10-alpine"
         labels:
             - "com.eyeseetea.image-name=${DHIS2_DATA_IMAGE}"
             - "com.eyeseetea.deploy-path=${DEPLOY_PATH}"

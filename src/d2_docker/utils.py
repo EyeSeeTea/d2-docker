@@ -304,6 +304,7 @@ def run_docker_compose(
     The DHIS2_CORE_IMAGE is inferred from the data repo, if not specified.
     """
 
+    args = list(args)
     final_image_name = data_image or get_running_image_name()
     project_name = get_project_name(final_image_name)
     core_image_name = core_image or get_core_image_name(data_image)
